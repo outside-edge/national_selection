@@ -50,9 +50,45 @@ def january_comparison(monthly, annual):
     return pd.DataFrame(rows)
 
 
+def tie_sensitivity(frame):
+    """Average precision and recall over all orderings within each score tie."""
+    expected_hits, slots, tied_pools = 0.0, 0, 0
+    for _, pool in frame.groupby(["country", "cutoff_date"]):
+        k = min(len(pool), 10)
+        slots += k
+        boundary = pool.prediction.nlargest(k).iloc[-1]
+        above = pool.prediction > boundary
+        tied = pool.prediction == boundary
+        remaining = k - int(above.sum())
+        # Each tied candidate is equally likely to fill a remaining slot.
+        expected_hits += pool.actual[above].sum() + remaining * pool.actual[tied].mean()
+        tied_pools += int(remaining < tied.sum())
+    positives = frame.actual.sum()
+    return dict(
+        slots=slots,
+        tied_pools=tied_pools,
+        expected_precision_at_10=expected_hits / slots,
+        expected_recall_at_10=expected_hits / positives if positives else None,
+    )
+
+
+def match_horizons(frames):
+    """Compare the same candidates on the common dates, including affiliation."""
+    keys = ["player_id", "country", "cutoff_date"]
+    matched = frames[0]
+    for frame in frames[1:]:
+        matched = matched.merge(
+            frame, on=keys, how="left", indicator=True, validate="one_to_one"
+        )
+        if len(matched) != len(frame) or not matched._merge.eq("both").all():
+            raise ValueError("Horizon comparisons require the same candidates")
+        matched = matched.drop(columns="_merge")
+    return matched.drop(columns="country")
+
+
 def summarize_runs(destination, horizons):
     destination = Path(destination)
-    summary, january, selected_predictions = [], [], []
+    summary, january, selected_predictions, rankings = [], [], [], []
     monthly_predictions = {
         h: pd.read_csv(
             destination / f"monthly_{h}m/predictions.csv", dtype={"player_id": str}
@@ -101,22 +137,41 @@ def summarize_runs(destination, horizons):
             for name, cadence in zip(comparison.model, comparison.cadence, strict=True)
         ]
         january.append(comparison)
-        pred = month[(month.phase == "test") & (month.model == selected)]
+        for cadence, forecasts in [("monthly", month), ("annual", annual)]:
+            test = forecasts[
+                (forecasts.phase == "test") & (forecasts.target == "selected")
+            ]
+            for model, group in test.groupby("model"):
+                fixed = metrics(group)
+                rankings.append(
+                    dict(
+                        horizon_months=horizon,
+                        cadence=cadence,
+                        model=model,
+                        precision_at_10=fixed["precision_at_10"],
+                        recall_at_10=fixed["recall_at_10"],
+                        **tie_sensitivity(group),
+                    )
+                )
+        pred = month[
+            (month.phase == "test")
+            & (month.model == selected)
+            & (month.target == "selected")
+            & month.cutoff_date.isin(common_dates)
+        ]
         selected_predictions.append(
-            pred[["player_id", "cutoff_date", "prediction"]].rename(
+            pred[["player_id", "country", "cutoff_date", "prediction"]].rename(
                 columns={"prediction": f"p_{horizon}m"}
             )
         )
+    consistency = match_horizons(selected_predictions)
+    ranking = pd.DataFrame(rankings)
+    ranking.to_csv(destination / "tie_sensitivity.csv", index=False)
     scores = pd.DataFrame(summary)
     scores.to_csv(destination / "horizon_comparison.csv", index=False)
     pd.concat(january, ignore_index=True).to_csv(
         destination / "january_comparison.csv", index=False
     )
-    consistency = selected_predictions[0]
-    for frame in selected_predictions[1:]:
-        consistency = consistency.merge(
-            frame, on=["player_id", "cutoff_date"], validate="one_to_one"
-        )
     consistency["nonmonotone"] = False
     for shorter, longer in zip(
         sorted(horizons)[:-1], sorted(horizons)[1:], strict=True
@@ -170,6 +225,10 @@ def summarize_runs(destination, horizons):
     primary_folder = destination / f"monthly_{primary}m"
     primary_name = selected_name(primary_folder)
     primary_metrics = pd.read_csv(primary_folder / "metrics.csv")
+    primary_metrics = primary_metrics[primary_metrics.target == "selected"]
+    primary_ranks = ranking[
+        (ranking.horizon_months == primary) & (ranking.cadence == "monthly")
+    ].set_index("model")
     row = primary_metrics[
         (primary_metrics.phase == "test") & (primary_metrics.model == primary_name)
     ].iloc[0]
@@ -180,8 +239,9 @@ def summarize_runs(destination, horizons):
         "lowest test loss does not override validation model selection.",
         "",
         "| Model | Validation log loss | Test log loss | Test Brier | Test "
-        "average precision | Test ROC AUC | Test top-10 precision |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "average precision | Test ROC AUC | Top 10, UUID tie-break | "
+        "Top 10, averaged ties |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for r in primary_metrics[
         (primary_metrics.phase == "test") & (primary_metrics.target == "selected")
@@ -192,7 +252,8 @@ def summarize_runs(destination, horizons):
         lines.append(
             f"| {r.model} | {validation.log_loss:.3f} | {r.log_loss:.3f} | "
             f"{r.brier:.3f} | {r.average_precision:.3f} | {r.roc_auc:.3f} | "
-            f"{r.precision_at_10:.1%} |"
+            f"{r.precision_at_10:.1%} | "
+            f"{primary_ranks.loc[r.model, 'expected_precision_at_10']:.1%} |"
         )
     lines += [""]
     lines += [
@@ -201,13 +262,22 @@ def summarize_runs(destination, horizons):
         f"The chosen {primary_name} model has log loss {row.log_loss:.3f}, "
         f"Brier {row.brier:.3f}, average precision "
         f"{row.average_precision:.3f}, ROC AUC {row.roc_auc:.3f}, and "
-        f"top-10 precision {row.precision_at_10:.1%}.",
+        f"top-10 precision {row.precision_at_10:.1%} with ties broken by UUID "
+        f"or {primary_ranks.loc[primary_name, 'expected_precision_at_10']:.1%} "
+        "averaging over all orders of tied scores.",
         f"Mean predicted probability: {row.predicted_mean:.1%}; observed "
         f"entry frequency: {row.observed_mean:.1%}. Sample: {int(row.n)} "
         f"snapshots, {int(row.players)} distinct players, "
         f"{int(row.unique_entrants)} distinct observed entrants.",
         "",
-        "Top-ten rankings use country/month pools. Calibration bins, all "
+        "The last two columns give precision within country/month pools. "
+        "The base rate and context-only models give everyone in a pool the "
+        "same score. When ten players are drawn from a pool of 50 tied "
+        "players, each has a one-in-five chance of being included. Pools "
+        "of ten or fewer include everyone. See [precision and recall under "
+        "both rules](tie_sensitivity.csv).",
+        "",
+        "Calibration bins, all "
         "model families, count forecasts, annual breakdowns, country "
         "breakdowns and equal-player metrics are in each run folder.",
         "",

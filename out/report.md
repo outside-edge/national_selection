@@ -18,21 +18,23 @@ Positive improvement means lower log loss. These are descriptive differences; re
 
 Every family was specified before the monthly backtest. The lowest test loss does not override validation model selection.
 
-| Model | Validation log loss | Test log loss | Test Brier | Test average precision | Test ROC AUC | Test top-10 precision |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| base_rate | 0.287 | 0.384 | 0.110 | 0.111 | 0.437 | 18.4% |
-| boosting | 0.360 | 0.339 | 0.097 | 0.366 | 0.756 | 33.1% |
-| boosting_context | 0.369 | 0.334 | 0.096 | 0.386 | 0.771 | 32.2% |
-| context_only | 0.287 | 0.384 | 0.110 | 0.121 | 0.472 | 18.4% |
-| logistic | 0.348 | 0.345 | 0.093 | 0.417 | 0.735 | 34.4% |
-| logistic_context | 0.345 | 0.342 | 0.093 | 0.415 | 0.743 | 32.8% |
+| Model | Validation log loss | Test log loss | Test Brier | Test average precision | Test ROC AUC | Top 10, UUID tie-break | Top 10, averaged ties |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base_rate | 0.287 | 0.384 | 0.110 | 0.111 | 0.437 | 18.4% | 14.0% |
+| boosting | 0.360 | 0.339 | 0.097 | 0.366 | 0.756 | 33.1% | 33.1% |
+| boosting_context | 0.369 | 0.334 | 0.096 | 0.386 | 0.771 | 32.2% | 32.2% |
+| context_only | 0.287 | 0.384 | 0.110 | 0.121 | 0.472 | 18.4% | 14.0% |
+| logistic | 0.348 | 0.345 | 0.093 | 0.417 | 0.735 | 34.4% | 34.4% |
+| logistic_context | 0.345 | 0.342 | 0.093 | 0.415 | 0.743 | 32.8% | 32.8% |
 
 ## Full 12-month test
 
-The chosen base_rate model has log loss 0.384, Brier 0.110, average precision 0.111, ROC AUC 0.437, and top-10 precision 18.4%.
+The chosen base_rate model has log loss 0.384, Brier 0.110, average precision 0.111, ROC AUC 0.437, and top-10 precision 18.4% with ties broken by UUID or 14.0% averaging over all orders of tied scores.
 Mean predicted probability: 8.3%; observed entry frequency: 12.3%. Sample: 1987 snapshots, 93 distinct players, 26 distinct observed entrants.
 
-Top-ten rankings use country/month pools. Calibration bins, all model families, count forecasts, annual breakdowns, country breakdowns and equal-player metrics are in each run folder.
+The last two columns give precision within country/month pools. The base rate and context-only models give everyone in a pool the same score. When ten players are drawn from a pool of 50 tied players, each has a one-in-five chance of being included. Pools of ten or fewer include everyone. See [precision and recall under both rules](tie_sensitivity.csv).
+
+Calibration bins, all model families, count forecasts, annual breakdowns, country breakdowns and equal-player metrics are in each run folder.
 
 ## January-only benchmark
 
