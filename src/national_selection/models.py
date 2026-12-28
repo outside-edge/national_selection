@@ -27,6 +27,14 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from national_selection.features import FEATURES
 
 MODEL_INPUTS = FEATURES + ["country", "calendar_month"]
+CANDIDATE_KEYS = ["player_id", "country", "cutoff_date"]
+
+
+def require_keys(frame, extra=()):
+    # Grouping drops nulls, but a merge can match two null keys.
+    keys = list(dict.fromkeys([*CANDIDATE_KEYS, *extra]))
+    if frame[keys].isna().any().any():
+        raise ValueError("Missing candidate or comparison key")
 
 
 def models():
@@ -103,6 +111,7 @@ def models():
 
 
 def metrics(frame):
+    require_keys(frame)
     y, p = frame.actual.to_numpy(), frame.prediction.to_numpy()
     result = {
         "n": len(frame),
@@ -153,6 +162,7 @@ def predict(model, target, frame):
 
 
 def score_groups(predictions, keys):
+    require_keys(predictions, keys)
     rows = []
     for values, block in predictions.groupby(keys):
         if not isinstance(values, tuple):
@@ -164,6 +174,7 @@ def score_groups(predictions, keys):
 def evaluate(panel, destination, cadence="monthly", observed_through=None):
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
+    require_keys(panel)
     observed_through = observed_through or panel.label_end.max()
     if panel.label_end.max() > observed_through:
         raise ValueError("Evaluation contains immature outcome windows")

@@ -588,3 +588,104 @@ def test_invalid_horizon_and_stale_forecasts_are_rejected(horizon):
             observed_through="2015-12-31",
             labeled=False,
         )
+
+
+def test_top_ten_average_splits_only_the_boundary_tie():
+    from national_selection.backtest import tie_sensitivity
+
+    # Nine clear leaders, one slot left for three tied players (two positives).
+    # A second country has a single candidate, always included.
+    frame = pd.DataFrame(
+        {
+            "country": ["A"] * 13 + ["B"],
+            "cutoff_date": ["2023-01-01"] * 14,
+            "player_id": list("abcdefghijklmn"),
+            "prediction": [0.8] * 9 + [0.5] * 3 + [0.2, 0.5],
+            "actual": [0] * 9 + [1, 1, 0, 1, 1],
+            "target": "selected",
+        }
+    )
+    for ids in (frame.player_id, frame.player_id[::-1].to_list()):
+        stats = tie_sensitivity(frame.assign(player_id=ids))
+        assert stats["slots"] == 11
+        assert stats["tied_pools"] == 1
+        assert stats["expected_precision_at_10"] == pytest.approx((1 + 2 / 3) / 11)
+        assert stats["expected_recall_at_10"] == pytest.approx((1 + 2 / 3) / 4)
+
+
+def test_horizon_comparison_refuses_missing_candidates():
+    from national_selection.backtest import match_horizons
+
+    short = pd.DataFrame(
+        {
+            "country": ["A", "A"],
+            "cutoff_date": ["2023-01-01"] * 2,
+            "player_id": ["a", "b"],
+            "p_6m": [0.1, 0.2],
+        }
+    )
+    long = short.rename(columns={"p_6m": "p_12m"})
+    assert len(match_horizons([short, long])) == 2
+    with pytest.raises(ValueError, match="same candidates"):
+        match_horizons([short, long.iloc[:1]])
+    with pytest.raises(ValueError, match="same candidates"):
+        match_horizons([short, long.assign(country="C")])
+
+
+def january_predictions():
+    return pd.DataFrame(
+        {
+            "model": ["logistic", "base_rate"] * 2,
+            "country": "India",
+            "player_id": ["a", "a", "b", "b"],
+            "cutoff_date": "2022-01-01",
+            "phase": "test",
+            "target": "selected",
+            "prediction": [0.7, 0.5, 0.3, 0.5],
+            "actual": [1, 1, 0, 0],
+        }
+    )
+
+
+def test_january_requires_same_affiliations_models_and_targets():
+    forecasts = january_predictions()
+    with pytest.raises(ValueError, match="identical candidate"):
+        january_comparison(forecasts, forecasts.assign(country="Australia"))
+    with pytest.raises(ValueError, match="identical candidate"):
+        january_comparison(forecasts, forecasts.assign(target="n_matches"))
+    with pytest.raises(ValueError, match="same models"):
+        january_comparison(forecasts[forecasts.model == "logistic"], forecasts)
+
+
+@pytest.mark.parametrize("key", ["country", "player_id", "cutoff_date"])
+def test_incomplete_keys_cannot_disappear_from_rankings_or_comparisons(key):
+    from national_selection.backtest import match_horizons, tie_sensitivity
+    from national_selection.models import score_groups
+
+    frame = january_predictions()
+    frame.loc[frame.player_id == "a", key] = None
+    model = frame[frame.model == "logistic"]
+    with pytest.raises(ValueError, match="Missing"):
+        tie_sensitivity(model)
+    with pytest.raises(ValueError, match="Missing"):
+        metrics(model)
+    with pytest.raises(ValueError, match="Missing"):
+        score_groups(frame, ["model", "country"])
+    with pytest.raises(ValueError, match="Missing"):
+        january_comparison(frame, frame)
+    with pytest.raises(ValueError, match="Missing"):
+        match_horizons([model, model])
+
+
+def test_scores_require_same_candidates_across_models():
+    from national_selection.backtest import validate_model_pools
+
+    forecasts = january_predictions()
+    validate_model_pools(forecasts)
+    with pytest.raises(ValueError, match="same candidates"):
+        validate_model_pools(forecasts.iloc[:-1])
+    with pytest.raises(ValueError, match="same candidates"):
+        validate_model_pools(pd.concat([forecasts, forecasts.iloc[[0]]]))
+    forecasts.loc[0, "country"] = "Australia"
+    with pytest.raises(ValueError, match="same candidates"):
+        validate_model_pools(forecasts)

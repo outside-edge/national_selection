@@ -151,7 +151,13 @@ separately from repeated positive rows.
 
 Top-ten rankings use country × cutoff pools. When fewer than ten candidates are
 available, all are taken and recall can become mechanically perfect. Tied scores
-use arbitrary UUID order. Calibration compares bin-level predicted and observed
+use arbitrary UUID order. The [tie sensitivity check](../out/tie_sensitivity.csv)
+also averages over all orderings of equal scores. Candidates above the tenth
+score count in full. Each candidate at that score gets the number of remaining
+slots divided by the number tied. Precision divides expected hits by total
+slots and recall by all positive snapshots, pooled across country and date.
+This follows the [tied-score evaluation of McSherry and Najork](https://www.microsoft.com/en-us/research/publication/computing-information-retrieval-performance-measures-efficiently-in-the-presence-of-tied-scores/).
+Calibration compares bin-level predicted and observed
 frequencies. A pooled baseline can have nontrivial ROC AUC because its fitted
 rate changes between years.
 
