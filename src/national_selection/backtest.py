@@ -5,7 +5,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from national_selection.models import metrics, score_groups
+from national_selection.models import (
+    CANDIDATE_KEYS,
+    metrics,
+    require_keys,
+    score_groups,
+)
 
 
 def selected_name(folder):
@@ -15,14 +20,18 @@ def selected_name(folder):
 
 
 def january_comparison(monthly, annual):
+    for forecasts in (monthly, annual):
+        require_keys(forecasts, ["phase", "model", "target"])
     monthly = monthly[
         (monthly.phase == "test") & monthly.cutoff_date.str.endswith("-01-01")
     ]
     annual = annual[annual.phase == "test"]
+    if set(monthly.model) != set(annual.model):
+        raise ValueError("January comparison requires the same models")
     rows = []
     for model, block in monthly.groupby("model"):
         other = annual[annual.model == model]
-        keys = ["player_id", "cutoff_date"]
+        keys = [*CANDIDATE_KEYS, "target"]
         matched = block.merge(
             other,
             on=keys,
@@ -52,6 +61,7 @@ def january_comparison(monthly, annual):
 
 def tie_sensitivity(frame):
     """Average precision and recall over all orderings within each score tie."""
+    require_keys(frame)
     expected_hits, slots, tied_pools = 0.0, 0, 0
     for _, pool in frame.groupby(["country", "cutoff_date"]):
         k = min(len(pool), 10)
@@ -74,16 +84,28 @@ def tie_sensitivity(frame):
 
 def match_horizons(frames):
     """Compare the same candidates on the common dates, including affiliation."""
-    keys = ["player_id", "country", "cutoff_date"]
+    for frame in frames:
+        require_keys(frame)
     matched = frames[0]
     for frame in frames[1:]:
         matched = matched.merge(
-            frame, on=keys, how="left", indicator=True, validate="one_to_one"
+            frame, on=CANDIDATE_KEYS, how="left", indicator=True, validate="one_to_one"
         )
         if len(matched) != len(frame) or not matched._merge.eq("both").all():
             raise ValueError("Horizon comparisons require the same candidates")
         matched = matched.drop(columns="_merge")
     return matched.drop(columns="country")
+
+
+def validate_model_pools(forecasts):
+    """All competitors score each player once in the same national pool."""
+    require_keys(forecasts, ["phase", "model", "target"])
+    counts = forecasts.groupby([*CANDIDATE_KEYS, "phase"]).size()
+    if (
+        forecasts.duplicated(["model", "player_id", "cutoff_date"]).any()
+        or not counts.eq(forecasts.model.nunique()).all()
+    ):
+        raise ValueError("Model comparisons require the same candidates")
 
 
 def summarize_runs(destination, horizons):
@@ -95,6 +117,8 @@ def summarize_runs(destination, horizons):
         )
         for h in horizons
     }
+    for month in monthly_predictions.values():
+        validate_model_pools(month)
     common_dates = set.intersection(
         *(
             set(p.loc[p.phase == "test", "cutoff_date"])
@@ -126,6 +150,7 @@ def summarize_runs(destination, horizons):
         annual = pd.read_csv(
             annual_folder / "predictions.csv", dtype={"player_id": str}
         )
+        validate_model_pools(annual)
         score_groups(
             annual[(annual.phase == "test") & annual.cutoff_date.isin(common_dates)],
             ["phase", "model", "target"],
