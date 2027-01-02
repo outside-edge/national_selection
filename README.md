@@ -91,7 +91,7 @@ tests/                Timing, accounting, identity and evaluation tests
 
 ## Run
 
-Use Python 3.12 or newer:
+Use Python 3.14 or newer:
 
 ```sh
 python3 -m venv .venv

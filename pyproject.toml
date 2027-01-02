@@ -7,7 +7,7 @@ name = "national-selection"
 version = "0.1.0"
 description = "Chronological forecasts of first national cricket appearances"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = ["numpy>=2,<3", "pandas>=2.2,<3", "scikit-learn>=1.8,<1.9", "joblib>=1.4,<2"]
 
 [project.optional-dependencies]
