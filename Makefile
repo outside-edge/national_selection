@@ -26,4 +26,4 @@ site:
 	$(QUARTO) render
 	$(PYTHON) -m national_selection.site check
 ci-docker:
-	docker run --rm -v "$(CURDIR):/work" -w /work python:3.12-slim sh -c 'pip install -e ".[dev]" && ruff check src tests && ruff format --check src tests && python -m pytest -q'
+	docker run --rm -v "$(CURDIR):/work" -w /work python:3.14-slim sh -c 'pip install -e ".[dev]" && ruff check src tests && ruff format --check src tests && python -m pytest -q'
